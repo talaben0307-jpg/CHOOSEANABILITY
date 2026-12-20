@@ -1,0 +1,1210 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local ProximityPromptService = game:GetService("ProximityPromptService")
+
+local LocalPlayer = Players.LocalPlayer
+if not LocalPlayer then return end
+
+local function GetGuiRoot()
+	local ok, hui = pcall(function() return gethui() end)
+	if ok and hui then return hui end
+	local okCore = pcall(function() return CoreGui.Name end)
+	if okCore then return CoreGui end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local GuiRoot = GetGuiRoot()
+
+if type(_G.ZenxhubShutdown) == "function" then
+	pcall(_G.ZenxhubShutdown)
+end
+
+local CYBER_CYAN = Color3.fromRGB(0, 245, 255)
+local CYBER_PURPLE = Color3.fromRGB(168, 65, 255)
+
+local State = {
+	Alive = true,
+	Conns = {},
+	Guis = {},
+
+	HitboxEnabled = false,
+	HitboxSize = 8,
+	HitboxTransparency = 0.65,
+	HitboxHighlight = true,
+	HitboxTeamCheck = true,
+	HitboxTargetPart = "Head",
+	HitboxOriginal = {},
+
+	SpeedEnabled = false,
+	SpeedValue = 32,
+	WalkSpeedEnabled = false,
+	WalkSpeedValue = 24,
+	JumpPowerEnabled = false,
+	JumpPowerValue = 80,
+	InfJumpEnabled = false,
+	NoclipEnabled = false,
+	InstantPromptEnabled = false,
+
+	FlyEnabled = false,
+	FlySpeed = 60,
+
+	GodModeEnabled = false,
+	GodHealthHooked = {},
+
+	SelectedTPPlayer = nil,
+	TPBehindDist = 4,
+
+	ThemeColor = CYBER_CYAN,
+	AccentColor = CYBER_PURPLE,
+	RGBMode = true,
+	RGBSpeed = 2.5,
+
+	BGImageId = "",
+	BGTransparency = 0.55,
+	OverlayTransparency = 0.45,
+
+	KeyToggleUI = Enum.KeyCode.RightShift,
+	KeyToggleSpeed = Enum.KeyCode.V,
+	KeyTP = Enum.KeyCode.T,
+	KeyToggleFly = Enum.KeyCode.X,
+	KeyToggleNoclip = Enum.KeyCode.N,
+	KeyToggleGod = Enum.KeyCode.G,
+}
+
+local function Track(conn)
+	if conn then
+		table.insert(State.Conns, conn)
+	end
+	return conn
+end
+
+local function NormalizeAssetId(raw)
+	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then return "" end
+	if s:match("^rbxassetid://") or s:match("^rbxasset://") or s:match("^http") then
+		return s
+	end
+	local digits = s:match("%d+")
+	if digits then
+		return "rbxassetid://" .. digits
+	end
+	return s
+end
+
+local function ParseKeyCode(raw, fallback)
+	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then return fallback end
+	s = s:gsub("^Enum%.KeyCode%.", "")
+	for _, kc in ipairs(Enum.KeyCode:GetEnumItems()) do
+		if string.lower(kc.Name) == string.lower(s) then
+			return kc
+		end
+	end
+	return fallback
+end
+
+local function IsSameTeam(plr)
+	if not plr or plr == LocalPlayer then return true end
+	if LocalPlayer.Team and plr.Team then
+		return LocalPlayer.Team == plr.Team
+	end
+	return false
+end
+
+local function GetChar(plr)
+	plr = plr or LocalPlayer
+	local char = plr and plr.Character
+	if not char then return nil, nil, nil, nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local head = char:FindFirstChild("Head")
+	return char, hum, hrp, head
+end
+
+local function RestoreHitboxPart(part)
+	if not part or not part.Parent then return end
+	local saved = State.HitboxOriginal[part]
+	if saved then
+		pcall(function()
+			part.Size = saved.Size
+			part.Transparency = saved.Transparency
+			part.CanCollide = saved.CanCollide
+			part.Massless = saved.Massless
+		end)
+		State.HitboxOriginal[part] = nil
+	end
+	local sel = part:FindFirstChild("ZenxHB")
+	if sel then
+		pcall(function() sel:Destroy() end)
+	end
+end
+
+local function ApplyHitboxToPart(part, active)
+	if not part or not part.Parent then return end
+	if not active then
+		RestoreHitboxPart(part)
+		return
+	end
+	if not State.HitboxOriginal[part] then
+		State.HitboxOriginal[part] = {
+			Size = part.Size,
+			Transparency = part.Transparency,
+			CanCollide = part.CanCollide,
+			Massless = part.Massless,
+		}
+	end
+	local sz = math.clamp(State.HitboxSize, 2, 40)
+	pcall(function()
+		part.Size = Vector3.new(sz, sz, sz)
+		part.CanCollide = false
+		part.Massless = true
+		part.Transparency = State.HitboxHighlight and State.HitboxTransparency or 1
+	end)
+	local sel = part:FindFirstChild("ZenxHB")
+	if State.HitboxHighlight then
+		if not sel then
+			sel = Instance.new("SelectionBox")
+			sel.Name = "ZenxHB"
+			sel.Adornee = part
+			sel.LineThickness = 0.035
+			sel.Parent = part
+		end
+		sel.Color3 = State.ThemeColor
+		sel.Transparency = 0.15
+	elseif sel then
+		pcall(function() sel:Destroy() end)
+	end
+end
+
+local function RefreshHitboxes()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local char, hum, hrp, head = GetChar(plr)
+			local targetPart = (State.HitboxTargetPart == "HumanoidRootPart") and hrp or (head or hrp)
+			local altPart = (targetPart == head) and hrp or head
+			local active = State.HitboxEnabled and char ~= nil and hum ~= nil and hum.Health > 0 and not (State.HitboxTeamCheck and IsSameTeam(plr))
+			if targetPart then
+				ApplyHitboxToPart(targetPart, active)
+			end
+			if altPart and State.HitboxOriginal[altPart] then
+				RestoreHitboxPart(altPart)
+			end
+		end
+	end
+	for part in pairs(State.HitboxOriginal) do
+		if not part or not part.Parent or not State.HitboxEnabled then
+			RestoreHitboxPart(part)
+		end
+	end
+end
+
+local function ApplyPromptInstant(prompt)
+	if prompt and prompt:IsA("ProximityPrompt") and State.InstantPromptEnabled then
+		pcall(function()
+			prompt.HoldDuration = 0
+		end)
+	end
+end
+
+local function RefreshAllPrompts()
+	if not State.InstantPromptEnabled then return end
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		ApplyPromptInstant(obj)
+	end
+end
+
+Track(ProximityPromptService.PromptShown:Connect(function(prompt)
+	ApplyPromptInstant(prompt)
+end))
+
+Track(Workspace.DescendantAdded:Connect(function(obj)
+	if State.InstantPromptEnabled and obj:IsA("ProximityPrompt") then
+		ApplyPromptInstant(obj)
+	end
+end))
+
+local function HookClassicGodMode(hum)
+	if not hum or State.GodHealthHooked[hum] then return end
+	State.GodHealthHooked[hum] = true
+	Track(hum.HealthChanged:Connect(function(hp)
+		if State.Alive and State.GodModeEnabled and hum.Parent then
+			if hp < hum.MaxHealth then
+				pcall(function()
+					hum.Health = hum.MaxHealth
+				end)
+			end
+		end
+	end))
+end
+
+local function StepClassicGodMode(char, hum)
+	if not State.GodModeEnabled or not char or not hum then return end
+	HookClassicGodMode(hum)
+	pcall(function()
+		if hum.MaxHealth < 1e6 then
+			hum.MaxHealth = math.huge
+		end
+		if hum.Health < hum.MaxHealth then
+			hum.Health = hum.MaxHealth
+		end
+	end)
+	local ff = char:FindFirstChildOfClass("ForceField")
+	if not ff then
+		pcall(function()
+			local newFF = Instance.new("ForceField")
+			newFF.Name = "ZenxGodFF"
+			newFF.Visible = false
+			newFF.Parent = char
+		end)
+	end
+end
+
+local flyBV, flyBG
+
+local function StopFly()
+	if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
+	if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
+	local _, hum = GetChar()
+	if hum then
+		pcall(function() hum.PlatformStand = false end)
+	end
+end
+
+local function StepFly(cam, hum, hrp)
+	if not State.FlyEnabled or not cam or not hum or not hrp then
+		StopFly()
+		return
+	end
+	if not flyBV or flyBV.Parent ~= hrp then
+		StopFly()
+		flyBV = Instance.new("BodyVelocity")
+		flyBV.Name = "ZenxFlyVel"
+		flyBV.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+		flyBV.Parent = hrp
+	end
+	if not flyBG or flyBG.Parent ~= hrp then
+		flyBG = Instance.new("BodyGyro")
+		flyBG.Name = "ZenxFlyGyro"
+		flyBG.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+		flyBG.P = 9000
+		flyBG.Parent = hrp
+	end
+
+	local move = Vector3.zero
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += cam.CFrame.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= cam.CFrame.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += cam.CFrame.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= cam.CFrame.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.yAxis end
+
+	if move.Magnitude > 0 then
+		move = move.Unit * State.FlySpeed
+	end
+	flyBV.Velocity = move
+	flyBG.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + cam.CFrame.LookVector)
+	hum.PlatformStand = true
+end
+
+local function TeleportBehindTarget(plr)
+	if not plr or plr == LocalPlayer then return false end
+	local _, myHum, myHRP = GetChar(LocalPlayer)
+	local tChar, tHum, tHRP = GetChar(plr)
+	if not myHum or myHum.Health <= 0 or not myHRP then return false end
+	if not tChar or not tHum or tHum.Health <= 0 or not tHRP then return false end
+	local backPos = tHRP.Position - (tHRP.CFrame.LookVector * math.max(1.5, State.TPBehindDist))
+	pcall(function()
+		myHRP.CFrame = CFrame.lookAt(backPos, tHRP.Position)
+	end)
+	return true
+end
+
+local function AddCorner(obj, px)
+	local c = obj:FindFirstChildOfClass("UICorner") or Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = obj
+	return c
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ZenxhubLegacyGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 260
+ScreenGui.Parent = GuiRoot
+table.insert(State.Guis, ScreenGui)
+
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.fromOffset(54, 54)
+ToggleBtn.Position = UDim2.new(0, 16, 0.45, -27)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(10, 13, 24)
+ToggleBtn.Text = "ZENX"
+ToggleBtn.Font = Enum.Font.GothamBlack
+ToggleBtn.TextSize = 12
+ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleBtn.AutoButtonColor = false
+ToggleBtn.Active = true
+ToggleBtn.Draggable = true
+ToggleBtn.ZIndex = 10
+ToggleBtn.Parent = ScreenGui
+AddCorner(ToggleBtn, 10)
+local ToggleStroke = Instance.new("UIStroke")
+ToggleStroke.Thickness = 1.6
+ToggleStroke.Color = CYBER_CYAN
+ToggleStroke.Parent = ToggleBtn
+
+local MainFrame = Instance.new("Frame")
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.Size = UDim2.fromOffset(660, 445)
+MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 24)
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.Visible = true
+MainFrame.ZIndex = 6
+MainFrame.Parent = ScreenGui
+AddCorner(MainFrame, 10)
+
+local CustomWallpaper = Instance.new("ImageLabel")
+CustomWallpaper.Size = UDim2.fromScale(1, 1)
+CustomWallpaper.BackgroundTransparency = 1
+CustomWallpaper.ScaleType = Enum.ScaleType.Crop
+CustomWallpaper.Image = ""
+CustomWallpaper.ImageTransparency = State.BGTransparency
+CustomWallpaper.Visible = false
+CustomWallpaper.ZIndex = 0
+CustomWallpaper.Parent = MainFrame
+
+local ReadabilityDim = Instance.new("Frame")
+ReadabilityDim.Size = UDim2.fromScale(1, 1)
+ReadabilityDim.BackgroundColor3 = Color3.fromRGB(8, 10, 20)
+ReadabilityDim.BackgroundTransparency = State.OverlayTransparency
+ReadabilityDim.BorderSizePixel = 0
+ReadabilityDim.Visible = false
+ReadabilityDim.ZIndex = 1
+ReadabilityDim.Parent = MainFrame
+
+local MainGrad = Instance.new("UIGradient")
+MainGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(12, 25, 42)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(13, 13, 28)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(32, 14, 48)),
+})
+MainGrad.Rotation = 135
+MainGrad.Parent = MainFrame
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Thickness = 1.6
+MainStroke.Color = CYBER_CYAN
+MainStroke.Parent = MainFrame
+
+local UIScale = Instance.new("UIScale")
+UIScale.Parent = MainFrame
+
+local function UpdateScale()
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local vp = cam.ViewportSize
+		local sx = math.min(1, (vp.X - 20) / 660)
+		local sy = math.min(1, (vp.Y - 20) / 445)
+		UIScale.Scale = math.max(0.52, math.min(sx, sy))
+	end
+end
+UpdateScale()
+if Workspace.CurrentCamera then
+	Track(Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale))
+end
+
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, 0, 0, 44)
+TopBar.BackgroundColor3 = Color3.fromRGB(14, 18, 34)
+TopBar.BackgroundTransparency = 0.06
+TopBar.BorderSizePixel = 0
+TopBar.ZIndex = 7
+TopBar.Parent = MainFrame
+
+local TopLine = Instance.new("Frame")
+TopLine.Size = UDim2.new(1, 0, 0, 2)
+TopLine.Position = UDim2.new(0, 0, 1, -2)
+TopLine.BackgroundColor3 = CYBER_PURPLE
+TopLine.BorderSizePixel = 0
+TopLine.ZIndex = 8
+TopLine.Parent = TopBar
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -130, 1, 0)
+TitleLabel.Position = UDim2.new(0, 14, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Font = Enum.Font.GothamBlack
+TitleLabel.TextSize = 14
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Text = "ZENXHUB // LEGACY EDITION"
+TitleLabel.ZIndex = 8
+TitleLabel.Parent = TopBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(28, 28)
+MinBtn.Position = UDim2.new(1, -66, 0.5, -14)
+MinBtn.BackgroundColor3 = Color3.fromRGB(24, 30, 52)
+MinBtn.Text = "-"
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 15
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.AutoButtonColor = false
+MinBtn.ZIndex = 8
+MinBtn.Parent = TopBar
+AddCorner(MinBtn, 6)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(28, 28)
+CloseBtn.Position = UDim2.new(1, -34, 0.5, -14)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(205, 35, 80)
+CloseBtn.Text = "X"
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseBtn.AutoButtonColor = false
+CloseBtn.ZIndex = 8
+CloseBtn.Parent = TopBar
+AddCorner(CloseBtn, 6)
+
+local isOpen = true
+local animToken = 0
+
+local function SetHubVisible(show)
+	animToken = animToken + 1
+	local myToken = animToken
+	isOpen = show
+	if show then
+		MainFrame.Visible = true
+		TweenService:Create(MainFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Position = UDim2.fromScale(0.5, 0.5)
+		}):Play()
+	else
+		TweenService:Create(MainFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+			Position = UDim2.new(0.5, 0, 0.5, -26)
+		}):Play()
+		task.delay(0.19, function()
+			if myToken == animToken and not isOpen and MainFrame then
+				MainFrame.Visible = false
+			end
+		end)
+	end
+end
+
+MinBtn.MouseButton1Click:Connect(function() SetHubVisible(false) end)
+ToggleBtn.MouseButton1Click:Connect(function() SetHubVisible(not isOpen) end)
+CloseBtn.MouseButton1Click:Connect(function()
+	if type(_G.ZenxhubShutdown) == "function" then _G.ZenxhubShutdown() end
+end)
+
+do
+	local dragging, dragStart, startPos
+	TopBar.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = inp.Position
+			startPos = MainFrame.Position
+		end
+	end)
+	Track(UserInputService.InputChanged:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			local delta = inp.Position - dragStart
+			MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+	Track(UserInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+end
+
+local Sidebar = Instance.new("ScrollingFrame")
+Sidebar.Size = UDim2.new(0, 155, 1, -56)
+Sidebar.Position = UDim2.new(0, 8, 0, 50)
+Sidebar.BackgroundColor3 = Color3.fromRGB(13, 16, 30)
+Sidebar.BackgroundTransparency = 0.08
+Sidebar.BorderSizePixel = 0
+Sidebar.ScrollBarThickness = 3
+Sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+Sidebar.ZIndex = 7
+Sidebar.Parent = MainFrame
+AddCorner(Sidebar, 8)
+local SideStroke = Instance.new("UIStroke")
+SideStroke.Thickness = 1.2
+SideStroke.Color = CYBER_PURPLE
+SideStroke.Parent = Sidebar
+
+local SidePad = Instance.new("UIPadding")
+SidePad.PaddingTop = UDim.new(0, 6)
+SidePad.PaddingBottom = UDim.new(0, 6)
+SidePad.PaddingLeft = UDim.new(0, 6)
+SidePad.PaddingRight = UDim.new(0, 6)
+SidePad.Parent = Sidebar
+
+local SideList = Instance.new("UIListLayout")
+SideList.Padding = UDim.new(0, 6)
+SideList.SortOrder = Enum.SortOrder.LayoutOrder
+SideList.Parent = Sidebar
+SideList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	Sidebar.CanvasSize = UDim2.new(0, 0, 0, SideList.AbsoluteContentSize.Y + 12)
+end)
+
+local PageArea = Instance.new("Frame")
+PageArea.Size = UDim2.new(1, -175, 1, -56)
+PageArea.Position = UDim2.new(0, 169, 0, 50)
+PageArea.BackgroundTransparency = 1
+PageArea.ZIndex = 7
+PageArea.Parent = MainFrame
+
+local ActivePage, ActiveTabBtn
+local ThemeCallbacks = {}
+
+local function StyleRow(obj, radiusPx)
+	AddCorner(obj, radiusPx or 8)
+	local s = obj:FindFirstChildOfClass("UIStroke") or Instance.new("UIStroke")
+	s.Thickness = 1.15
+	s.Color = Color3.fromRGB(46, 56, 88)
+	s.Parent = obj
+	return s
+end
+
+local function ApplyTheme(primary, secondary)
+	State.ThemeColor = primary
+	if secondary then State.AccentColor = secondary end
+	MainStroke.Color = State.ThemeColor
+	ToggleStroke.Color = State.ThemeColor
+	TopLine.BackgroundColor3 = State.AccentColor
+	SideStroke.Color = State.AccentColor
+	for _, fn in ipairs(ThemeCallbacks) do
+		pcall(fn, State.ThemeColor, State.AccentColor)
+	end
+end
+
+local function ApplyWallpaper(rawId)
+	local norm = NormalizeAssetId(rawId)
+	State.BGImageId = norm
+	if norm ~= "" then
+		CustomWallpaper.Image = norm
+		CustomWallpaper.ImageTransparency = State.BGTransparency
+		CustomWallpaper.Visible = true
+		ReadabilityDim.BackgroundTransparency = State.OverlayTransparency
+		ReadabilityDim.Visible = true
+		MainGrad.Enabled = false
+	else
+		CustomWallpaper.Image = ""
+		CustomWallpaper.Visible = false
+		ReadabilityDim.Visible = false
+		MainGrad.Enabled = true
+	end
+end
+
+local function CreateTab(name)
+	local tabBtn = Instance.new("TextButton")
+	tabBtn.Size = UDim2.new(1, 0, 0, 35)
+	tabBtn.BackgroundColor3 = Color3.fromRGB(20, 25, 44)
+	tabBtn.Text = name
+	tabBtn.Font = Enum.Font.GothamBold
+	tabBtn.TextSize = 12
+	tabBtn.TextColor3 = Color3.fromRGB(215, 226, 248)
+	tabBtn.AutoButtonColor = false
+	tabBtn.ZIndex = 8
+	tabBtn.Parent = Sidebar
+	AddCorner(tabBtn, 8)
+
+	local page = Instance.new("ScrollingFrame")
+	page.Size = UDim2.fromScale(1, 1)
+	page.BackgroundTransparency = 1
+	page.BorderSizePixel = 0
+	page.ScrollBarThickness = 3
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.Visible = false
+	page.ZIndex = 8
+	page.Parent = PageArea
+
+	local pad = Instance.new("UIPadding")
+	pad.PaddingRight = UDim.new(0, 6)
+	pad.PaddingBottom = UDim.new(0, 10)
+	pad.Parent = page
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 6)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = page
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 14)
+	end)
+
+	local function Select()
+		if ActivePage == page then return end
+		if ActivePage then ActivePage.Visible = false end
+		if ActiveTabBtn then
+			ActiveTabBtn.BackgroundColor3 = Color3.fromRGB(20, 25, 44)
+			ActiveTabBtn.TextColor3 = Color3.fromRGB(215, 226, 248)
+		end
+		ActivePage = page
+		ActiveTabBtn = tabBtn
+		page.Visible = true
+		tabBtn.BackgroundColor3 = State.ThemeColor
+		tabBtn.TextColor3 = Color3.fromRGB(8, 11, 20)
+	end
+
+	table.insert(ThemeCallbacks, function(col)
+		if ActiveTabBtn == tabBtn then
+			tabBtn.BackgroundColor3 = col
+			tabBtn.TextColor3 = Color3.fromRGB(8, 11, 20)
+		end
+	end)
+
+	tabBtn.MouseButton1Click:Connect(Select)
+	if not ActivePage then Select() end
+
+	local api = {}
+
+	function api:Label(text)
+		local holder = Instance.new("Frame")
+		holder.Size = UDim2.new(1, 0, 0, 22)
+		holder.BackgroundColor3 = Color3.fromRGB(14, 18, 32)
+		holder.BackgroundTransparency = 0.12
+		holder.BorderSizePixel = 0
+		holder.ZIndex = 9
+		holder.Parent = page
+		AddCorner(holder, 6)
+
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.new(1, -12, 1, 0)
+		l.Position = UDim2.new(0, 8, 0, 0)
+		l.BackgroundTransparency = 1
+		l.Font = Enum.Font.GothamBlack
+		l.TextSize = 11
+		l.TextColor3 = State.ThemeColor
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.Text = string.upper(text)
+		l.ZIndex = 10
+		l.Parent = holder
+		table.insert(ThemeCallbacks, function(col) l.TextColor3 = col end)
+	end
+
+	function api:Toggle(text, default, cb)
+		local val = default == true
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 36)
+		row.BackgroundColor3 = Color3.fromRGB(15, 20, 36)
+		row.BackgroundTransparency = 0.06
+		row.ZIndex = 9
+		row.Parent = page
+		StyleRow(row, 8)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -64, 1, 0)
+		lbl.Position = UDim2.new(0, 12, 0, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 12
+		lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Text = text
+		lbl.ZIndex = 10
+		lbl.Parent = row
+
+		local pill = Instance.new("Frame")
+		pill.Size = UDim2.fromOffset(40, 20)
+		pill.Position = UDim2.new(1, -50, 0.5, -10)
+		pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(48, 56, 78)
+		pill.ZIndex = 10
+		pill.Parent = row
+		AddCorner(pill, 999)
+
+		local knob = Instance.new("Frame")
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.Position = val and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+		knob.BackgroundColor3 = Color3.new(1, 1, 1)
+		knob.ZIndex = 11
+		knob.Parent = pill
+		AddCorner(knob, 999)
+
+		local function SetState(newVal, fire)
+			val = newVal and true or false
+			pill.BackgroundColor3 = val and State.ThemeColor or Color3.fromRGB(48, 56, 78)
+			knob.Position = val and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+			if fire and cb then cb(val) end
+		end
+
+		table.insert(ThemeCallbacks, function(col)
+			if val then pill.BackgroundColor3 = col end
+		end)
+
+		local hit = Instance.new("TextButton")
+		hit.Size = UDim2.fromScale(1, 1)
+		hit.BackgroundTransparency = 1
+		hit.Text = ""
+		hit.ZIndex = 12
+		hit.Parent = row
+		hit.MouseButton1Click:Connect(function() SetState(not val, true) end)
+
+		return {
+			Set = function(_, v) SetState(v, true) end,
+			Get = function() return val end,
+		}
+	end
+
+	function api:Slider(text, minV, maxV, step, default, cb)
+		local val = math.clamp(default or minV, minV, maxV)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 46)
+		row.BackgroundColor3 = Color3.fromRGB(15, 20, 36)
+		row.BackgroundTransparency = 0.06
+		row.ZIndex = 9
+		row.Parent = page
+		StyleRow(row, 8)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -84, 0, 18)
+		lbl.Position = UDim2.new(0, 12, 0, 5)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 12
+		lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Text = text
+		lbl.ZIndex = 10
+		lbl.Parent = row
+
+		local vLbl = Instance.new("TextLabel")
+		vLbl.Size = UDim2.new(0, 68, 0, 18)
+		vLbl.Position = UDim2.new(1, -80, 0, 5)
+		vLbl.BackgroundTransparency = 1
+		vLbl.Font = Enum.Font.GothamBlack
+		vLbl.TextSize = 12
+		vLbl.TextColor3 = State.ThemeColor
+		vLbl.TextXAlignment = Enum.TextXAlignment.Right
+		vLbl.Text = tostring(val)
+		vLbl.ZIndex = 10
+		vLbl.Parent = row
+		table.insert(ThemeCallbacks, function(col) vLbl.TextColor3 = col end)
+
+		local bar = Instance.new("TextButton")
+		bar.Size = UDim2.new(1, -24, 0, 7)
+		bar.Position = UDim2.new(0, 12, 0, 30)
+		bar.BackgroundColor3 = Color3.fromRGB(42, 49, 70)
+		bar.Text = ""
+		bar.AutoButtonColor = false
+		bar.ZIndex = 10
+		bar.Parent = row
+		AddCorner(bar, 999)
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(math.clamp((val - minV) / math.max(maxV - minV, 0.001), 0, 1), 0, 1, 0)
+		fill.BackgroundColor3 = State.ThemeColor
+		fill.BorderSizePixel = 0
+		fill.ZIndex = 11
+		fill.Parent = bar
+		AddCorner(fill, 999)
+		table.insert(ThemeCallbacks, function(col) fill.BackgroundColor3 = col end)
+
+		local function SetVal(newVal, fire)
+			local snapped = minV + math.floor((newVal - minV) / step + 0.5) * step
+			val = math.clamp(math.floor(snapped * 100 + 0.5) / 100, minV, maxV)
+			vLbl.Text = tostring(val)
+			fill.Size = UDim2.new((val - minV) / math.max(maxV - minV, 0.001), 0, 1, 0)
+			if fire and cb then cb(val) end
+		end
+
+		local drag = false
+		local function FromX(x)
+			local p = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+			SetVal(minV + (maxV - minV) * p, true)
+		end
+
+		bar.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				drag = true
+				FromX(inp.Position.X)
+			end
+		end)
+		Track(UserInputService.InputChanged:Connect(function(inp)
+			if drag and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+				FromX(inp.Position.X)
+			end
+		end))
+		Track(UserInputService.InputEnded:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+				drag = false
+			end
+		end))
+
+		return {
+			Set = function(_, v) SetVal(v, true) end,
+			Get = function() return val end,
+		}
+	end
+
+	function api:Button(text, cb)
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(1, 0, 0, 34)
+		btn.BackgroundColor3 = Color3.fromRGB(20, 26, 46)
+		btn.Text = text
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 12
+		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btn.AutoButtonColor = false
+		btn.ZIndex = 9
+		btn.Parent = page
+		StyleRow(btn, 8)
+		btn.MouseButton1Click:Connect(function() if cb then cb() end end)
+		return btn
+	end
+
+	function api:Input(placeholder, defaultText, cb)
+		local box = Instance.new("TextBox")
+		box.Size = UDim2.new(1, 0, 0, 35)
+		box.BackgroundColor3 = Color3.fromRGB(14, 18, 32)
+		box.PlaceholderText = placeholder
+		box.PlaceholderColor3 = Color3.fromRGB(140, 155, 185)
+		box.Text = defaultText or ""
+		box.ClearTextOnFocus = false
+		box.Font = Enum.Font.GothamBold
+		box.TextSize = 12
+		box.TextColor3 = Color3.fromRGB(255, 255, 255)
+		box.ZIndex = 9
+		box.Parent = page
+		StyleRow(box, 8)
+		box.FocusLost:Connect(function() if cb then cb(box.Text) end end)
+		return box
+	end
+
+	return api, page
+end
+
+local CombatTab = CreateTab("Combat & God")
+CombatTab:Label("Custom Hitbox")
+CombatTab:Toggle("Hitbox Expander", false, function(v)
+	State.HitboxEnabled = v
+	RefreshHitboxes()
+end)
+CombatTab:Button("Hitbox Part: Head / HRP", function()
+	State.HitboxTargetPart = (State.HitboxTargetPart == "Head") and "HumanoidRootPart" or "Head"
+	RefreshHitboxes()
+end)
+CombatTab:Slider("Hitbox Size", 2, 35, 0.5, 8, function(v)
+	State.HitboxSize = v
+	RefreshHitboxes()
+end)
+CombatTab:Slider("Hitbox Transparency", 0, 1, 0.05, 0.65, function(v)
+	State.HitboxTransparency = v
+	RefreshHitboxes()
+end)
+CombatTab:Toggle("Hitbox Outline", true, function(v)
+	State.HitboxHighlight = v
+	RefreshHitboxes()
+end)
+CombatTab:Toggle("Hitbox Team Check", true, function(v)
+	State.HitboxTeamCheck = v
+	RefreshHitboxes()
+end)
+
+CombatTab:Label("Legacy God Mode")
+local godToggleCtrl = CombatTab:Toggle("God Mode (Old Games)", false, function(v)
+	State.GodModeEnabled = v
+	if not v then
+		local char, hum = GetChar()
+		if char then
+			local ff = char:FindFirstChild("ZenxGodFF")
+			if ff then pcall(function() ff:Destroy() end) end
+		end
+		if hum then
+			pcall(function()
+				hum.MaxHealth = 100
+				hum.Health = 100
+			end)
+		end
+	end
+end)
+
+CombatTab:Label("Interact")
+CombatTab:Toggle("Instant Prompt", false, function(v)
+	State.InstantPromptEnabled = v
+	RefreshAllPrompts()
+end)
+
+local MoveTab = CreateTab("Movement")
+MoveTab:Label("Speed & WalkSpeed")
+local speedToggleCtrl = MoveTab:Toggle("CFrame Speed", false, function(v)
+	State.SpeedEnabled = v
+end)
+MoveTab:Slider("CFrame Speed Value", 8, 120, 1, 32, function(v)
+	State.SpeedValue = v
+end)
+MoveTab:Toggle("WalkSpeed", false, function(v)
+	State.WalkSpeedEnabled = v
+	if not v then
+		local _, hum = GetChar()
+		if hum then hum.WalkSpeed = 16 end
+	end
+end)
+MoveTab:Slider("WalkSpeed Value", 16, 150, 1, 24, function(v)
+	State.WalkSpeedValue = v
+end)
+
+MoveTab:Label("Jump & Noclip")
+MoveTab:Toggle("JumpPower", false, function(v)
+	State.JumpPowerEnabled = v
+	if not v then
+		local _, hum = GetChar()
+		if hum then hum.JumpPower = 50 end
+	end
+end)
+MoveTab:Slider("JumpPower Value", 50, 250, 5, 80, function(v)
+	State.JumpPowerValue = v
+end)
+MoveTab:Toggle("Infinite Jump", false, function(v)
+	State.InfJumpEnabled = v
+end)
+local noclipToggleCtrl = MoveTab:Toggle("Noclip", false, function(v)
+	State.NoclipEnabled = v
+end)
+
+MoveTab:Label("Custom Fly")
+local flyToggleCtrl = MoveTab:Toggle("Fly", false, function(v)
+	State.FlyEnabled = v
+	if not v then StopFly() end
+end)
+MoveTab:Slider("Fly Speed", 15, 220, 5, 60, function(v)
+	State.FlySpeed = v
+end)
+
+local TPTab, TPPage = CreateTab("TP & Keys")
+TPTab:Label("Teleport Behind Target")
+TPTab:Slider("Behind Distance", 1.5, 15, 0.5, 4, function(v)
+	State.TPBehindDist = v
+end)
+
+local SelectedLabel = Instance.new("TextLabel")
+SelectedLabel.Size = UDim2.new(1, 0, 0, 26)
+SelectedLabel.BackgroundColor3 = Color3.fromRGB(13, 17, 32)
+SelectedLabel.Font = Enum.Font.GothamBold
+SelectedLabel.TextSize = 12
+SelectedLabel.TextColor3 = State.ThemeColor
+SelectedLabel.Text = "Target: None"
+SelectedLabel.ZIndex = 9
+SelectedLabel.Parent = TPPage
+StyleRow(SelectedLabel, 8)
+table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
+
+local PlayerListFrame = Instance.new("Frame")
+PlayerListFrame.Size = UDim2.new(1, 0, 0, 120)
+PlayerListFrame.BackgroundColor3 = Color3.fromRGB(12, 16, 30)
+PlayerListFrame.BorderSizePixel = 0
+PlayerListFrame.ZIndex = 9
+PlayerListFrame.Parent = TPPage
+StyleRow(PlayerListFrame, 8)
+
+local PlayerScroll = Instance.new("ScrollingFrame")
+PlayerScroll.Size = UDim2.new(1, -8, 1, -8)
+PlayerScroll.Position = UDim2.new(0, 4, 0, 4)
+PlayerScroll.BackgroundTransparency = 1
+PlayerScroll.BorderSizePixel = 0
+PlayerScroll.ScrollBarThickness = 3
+PlayerScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+PlayerScroll.ZIndex = 10
+PlayerScroll.Parent = PlayerListFrame
+
+local PlayerLayout = Instance.new("UIListLayout")
+PlayerLayout.Padding = UDim.new(0, 4)
+PlayerLayout.SortOrder = Enum.SortOrder.LayoutOrder
+PlayerLayout.Parent = PlayerScroll
+PlayerLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	PlayerScroll.CanvasSize = UDim2.new(0, 0, 0, PlayerLayout.AbsoluteContentSize.Y + 8)
+end)
+
+local function RefreshPlayers()
+	for _, c in ipairs(PlayerScroll:GetChildren()) do
+		if c:IsA("TextButton") then c:Destroy() end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, 0, 0, 28)
+			btn.BackgroundColor3 = (State.SelectedTPPlayer == plr) and State.ThemeColor or Color3.fromRGB(20, 26, 46)
+			btn.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 11
+			btn.TextColor3 = (State.SelectedTPPlayer == plr) and Color3.fromRGB(8, 11, 20) or Color3.fromRGB(255, 255, 255)
+			btn.AutoButtonColor = false
+			btn.ZIndex = 11
+			btn.Parent = PlayerScroll
+			StyleRow(btn, 6)
+			btn.MouseButton1Click:Connect(function()
+				State.SelectedTPPlayer = plr
+				SelectedLabel.Text = "Target: " .. plr.Name
+				RefreshPlayers()
+			end)
+		end
+	end
+end
+RefreshPlayers()
+
+TPTab:Button("Refresh Players", RefreshPlayers)
+TPTab:Button("TP Behind Selected", function()
+	if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
+end)
+
+TPTab:Label("Keybinds")
+TPTab:Input("Toggle UI Key (RightShift)", "RightShift", function(t) State.KeyToggleUI = ParseKeyCode(t, State.KeyToggleUI) end)
+TPTab:Input("Speed Toggle Key (V)", "V", function(t) State.KeyToggleSpeed = ParseKeyCode(t, State.KeyToggleSpeed) end)
+TPTab:Input("TP Behind Key (T)", "T", function(t) State.KeyTP = ParseKeyCode(t, State.KeyTP) end)
+TPTab:Input("Fly Toggle Key (X)", "X", function(t) State.KeyToggleFly = ParseKeyCode(t, State.KeyToggleFly) end)
+TPTab:Input("Noclip Toggle Key (N)", "N", function(t) State.KeyToggleNoclip = ParseKeyCode(t, State.KeyToggleNoclip) end)
+TPTab:Input("God Mode Key (G)", "G", function(t) State.KeyToggleGod = ParseKeyCode(t, State.KeyToggleGod) end)
+
+local VisualTab = CreateTab("RGB & BG")
+VisualTab:Label("RGB & Colors")
+VisualTab:Toggle("Rainbow RGB", true, function(v)
+	State.RGBMode = v
+	if not v then ApplyTheme(CYBER_CYAN, CYBER_PURPLE) end
+end)
+VisualTab:Slider("RGB Speed", 0.5, 8, 0.2, 2.5, function(v) State.RGBSpeed = v end)
+VisualTab:Input("Hex Color (e.g. #00F5FF)", "#00F5FF", function(txt)
+	local clean = tostring(txt or ""):gsub("#", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if #clean == 6 and clean:match("^%x+$") then
+		State.RGBMode = false
+		local r = tonumber(clean:sub(1, 2), 16)
+		local g = tonumber(clean:sub(3, 4), 16)
+		local b = tonumber(clean:sub(5, 6), 16)
+		ApplyTheme(Color3.fromRGB(r, g, b), Color3.fromRGB(255 - r, 255 - g, 255 - b))
+	end
+end)
+VisualTab:Label("Wallpaper")
+VisualTab:Input("Image ID or rbxassetid://...", "", function(t) ApplyWallpaper(t) end)
+VisualTab:Slider("BG Transparency", 0, 0.9, 0.05, 0.55, function(v)
+	State.BGTransparency = v
+	CustomWallpaper.ImageTransparency = v
+end)
+VisualTab:Slider("Overlay Transparency", 0.1, 0.85, 0.05, 0.45, function(v)
+	State.OverlayTransparency = v
+	ReadabilityDim.BackgroundTransparency = v
+end)
+VisualTab:Button("Clear Wallpaper", function() ApplyWallpaper("") end)
+
+Track(UserInputService.JumpRequest:Connect(function()
+	if not State.Alive or not State.InfJumpEnabled then return end
+	local _, hum = GetChar()
+	if hum then
+		pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+	end
+end))
+
+Track(UserInputService.InputBegan:Connect(function(inp, gp)
+	if gp or UserInputService:GetFocusedTextBox() ~= nil then return end
+	if inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
+	local kc = inp.KeyCode
+	if kc == State.KeyToggleUI then
+		SetHubVisible(not isOpen)
+	elseif kc == State.KeyToggleSpeed then
+		speedToggleCtrl:Set(not State.SpeedEnabled)
+	elseif kc == State.KeyTP then
+		if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
+	elseif kc == State.KeyToggleFly then
+		flyToggleCtrl:Set(not State.FlyEnabled)
+	elseif kc == State.KeyToggleNoclip then
+		noclipToggleCtrl:Set(not State.NoclipEnabled)
+	elseif kc == State.KeyToggleGod then
+		godToggleCtrl:Set(not State.GodModeEnabled)
+	end
+end))
+
+Track(Players.PlayerAdded:Connect(RefreshPlayers))
+Track(Players.PlayerRemoving:Connect(function(plr)
+	if State.SelectedTPPlayer == plr then
+		State.SelectedTPPlayer = nil
+		SelectedLabel.Text = "Target: None"
+	end
+	RefreshPlayers()
+end))
+
+local rgbClock = 0
+local hbTick = 0
+
+Track(RunService.RenderStepped:Connect(function(dt)
+	if not State.Alive then return end
+	if State.RGBMode then
+		rgbClock = (rgbClock + dt * State.RGBSpeed * 0.25) % 1
+		ApplyTheme(Color3.fromHSV(rgbClock, 0.9, 1), Color3.fromHSV((rgbClock + 0.35) % 1, 0.9, 1))
+	end
+
+	local cam = Workspace.CurrentCamera
+	local char, hum, hrp = GetChar()
+	StepFly(cam, hum, hrp)
+
+	if State.SpeedEnabled and not State.FlyEnabled and hum and hrp and hum.MoveDirection.Magnitude > 0.05 then
+		hrp.CFrame = hrp.CFrame + (hum.MoveDirection.Unit * (State.SpeedValue * dt))
+	end
+
+	hbTick = hbTick + dt
+	if hbTick >= 0.25 then
+		hbTick = 0
+		if State.HitboxEnabled then RefreshHitboxes() end
+	end
+end))
+
+Track(RunService.Heartbeat:Connect(function()
+	if not State.Alive then return end
+	local char, hum = GetChar()
+	if not char or not hum then return end
+
+	if State.WalkSpeedEnabled then
+		hum.WalkSpeed = State.WalkSpeedValue
+	end
+	if State.JumpPowerEnabled then
+		hum.UseJumpPower = true
+		hum.JumpPower = State.JumpPowerValue
+	end
+	if State.NoclipEnabled then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				part.CanCollide = false
+			end
+		end
+	end
+	StepClassicGodMode(char, hum)
+end))
+
+_G.ZenxhubShutdown = function()
+	if not State.Alive then return end
+	State.Alive = false
+	StopFly()
+
+	for _, conn in ipairs(State.Conns) do
+		pcall(function() conn:Disconnect() end)
+	end
+	State.Conns = {}
+
+	State.HitboxEnabled = false
+	RefreshHitboxes()
+
+	local char, hum = GetChar()
+	if char then
+		local ff = char:FindFirstChild("ZenxGodFF")
+		if ff then pcall(function() ff:Destroy() end) end
+	end
+	if hum then
+		pcall(function()
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+			hum.MaxHealth = 100
+			hum.Health = 100
+		end)
+	end
+
+	for _, g in ipairs(State.Guis) do
+		pcall(function() g:Destroy() end)
+	end
+	State.Guis = {}
+	_G.ZenxhubShutdown = nil
+end
