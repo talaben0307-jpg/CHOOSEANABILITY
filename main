@@ -35,14 +35,14 @@ local State = {
 	HeadHitboxSize = 7,
 	HeadHitboxTransparency = 0.65,
 	HeadHitboxOutline = true,
-	HeadHitboxTeamCheck = true,
+	HeadHitboxTeamCheck = false,
 	HeadHitboxOriginal = {},
 
 	BodyHitboxEnabled = false,
 	BodyHitboxSize = 6,
 	BodyHitboxTransparency = 0.65,
 	BodyHitboxOutline = true,
-	BodyHitboxTeamCheck = true,
+	BodyHitboxTeamCheck = false,
 	BodyHitboxOriginal = {},
 
 	WalkSpeedEnabled = false,
@@ -69,20 +69,21 @@ local State = {
 	BGTransparency = 0.55,
 	OverlayTransparency = 0.45,
 
-	KeyToggleUI = Enum.KeyCode.RightShift,
-	KeyHeadHitbox = Enum.KeyCode.H,
-	KeyBodyHitbox = Enum.KeyCode.B,
-	KeyGodMode = Enum.KeyCode.G,
-	KeyInstantPrompt = Enum.KeyCode.P,
-	KeyWalkSpeed = Enum.KeyCode.V,
-	KeyJumpPower = Enum.KeyCode.J,
-	KeyInfJump = Enum.KeyCode.K,
-	KeyNoclip = Enum.KeyCode.N,
-	KeyFly = Enum.KeyCode.X,
-	KeyTP = Enum.KeyCode.T,
+	KeyToggleUI = Enum.KeyCode.Unknown,
+	KeyHeadHitbox = Enum.KeyCode.Unknown,
+	KeyBodyHitbox = Enum.KeyCode.Unknown,
+	KeyGodMode = Enum.KeyCode.Unknown,
+	KeyInstantPrompt = Enum.KeyCode.Unknown,
+	KeyWalkSpeed = Enum.KeyCode.Unknown,
+	KeyJumpPower = Enum.KeyCode.Unknown,
+	KeyInfJump = Enum.KeyCode.Unknown,
+	KeyNoclip = Enum.KeyCode.Unknown,
+	KeyFly = Enum.KeyCode.Unknown,
+	KeyTP = Enum.KeyCode.Unknown,
 }
 
 local ToggleCtrls = {}
+local KeyBindings = {}
 
 local function Track(conn)
 	if conn then
@@ -102,18 +103,6 @@ local function NormalizeAssetId(raw)
 		return "rbxassetid://" .. digits
 	end
 	return s
-end
-
-local function ParseKeyCode(raw, fallback)
-	local s = tostring(raw or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if s == "" then return fallback end
-	s = s:gsub("^Enum%.KeyCode%.", "")
-	for _, kc in ipairs(Enum.KeyCode:GetEnumItems()) do
-		if string.lower(kc.Name) == string.lower(s) then
-			return kc
-		end
-	end
-	return fallback
 end
 
 local function IsSameTeam(plr)
@@ -359,7 +348,7 @@ ToggleStroke.Parent = ToggleBtn
 
 local MainFrame = Instance.new("Frame")
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-MainFrame.Size = UDim2.fromOffset(665, 450)
+MainFrame.Size = UDim2.fromOffset(670, 450)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
 MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 24)
 MainFrame.BorderSizePixel = 0
@@ -409,7 +398,7 @@ local function UpdateScale()
 	local cam = Workspace.CurrentCamera
 	if cam then
 		local vp = cam.ViewportSize
-		local sx = math.min(1, (vp.X - 20) / 665)
+		local sx = math.min(1, (vp.X - 20) / 670)
 		local sy = math.min(1, (vp.Y - 20) / 450)
 		UIScale.Scale = math.max(0.52, math.min(sx, sy))
 	end
@@ -605,6 +594,38 @@ local function ApplyWallpaper(rawId)
 	end
 end
 
+local listeningBinding = nil
+
+local function RegisterKeybind(row, stateKey, onAction)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(72, 22)
+	btn.Position = UDim2.new(1, -132, 0.5, -11)
+	btn.BackgroundColor3 = Color3.fromRGB(24, 30, 52)
+	btn.Text = "NONE"
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 10
+	btn.TextColor3 = Color3.fromRGB(190, 205, 235)
+	btn.AutoButtonColor = false
+	btn.ZIndex = 12
+	btn.Parent = row
+	StyleRow(btn, 6)
+
+	local entry = {
+		StateKey = stateKey,
+		Button = btn,
+		Action = onAction,
+	}
+	table.insert(KeyBindings, entry)
+
+	btn.MouseButton1Click:Connect(function()
+		if listeningBinding then
+			listeningBinding.Button.Text = (State[listeningBinding.StateKey] == Enum.KeyCode.Unknown) and "NONE" or State[listeningBinding.StateKey].Name
+		end
+		listeningBinding = entry
+		btn.Text = "..."
+	end)
+end
+
 local function CreateTab(name)
 	local tabBtn = Instance.new("TextButton")
 	tabBtn.Size = UDim2.new(1, 0, 0, 35)
@@ -691,7 +712,7 @@ local function CreateTab(name)
 		table.insert(ThemeCallbacks, function(col) l.TextColor3 = col end)
 	end
 
-	function api:Toggle(text, default, cb)
+	function api:Toggle(text, default, cb, bindKey, onBindAction)
 		local val = default == true
 		local row = Instance.new("Frame")
 		row.Size = UDim2.new(1, 0, 0, 36)
@@ -702,7 +723,7 @@ local function CreateTab(name)
 		StyleRow(row, 8)
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(1, -64, 1, 0)
+		lbl.Size = UDim2.new(1, -196, 1, 0)
 		lbl.Position = UDim2.new(0, 12, 0, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamBold
@@ -741,17 +762,25 @@ local function CreateTab(name)
 		end)
 
 		local hit = Instance.new("TextButton")
-		hit.Size = UDim2.fromScale(1, 1)
+		hit.Size = UDim2.new(1, -142, 1, 0)
 		hit.BackgroundTransparency = 1
 		hit.Text = ""
-		hit.ZIndex = 12
+		hit.ZIndex = 11
 		hit.Parent = row
 		hit.MouseButton1Click:Connect(function() SetState(not val, true) end)
 
-		return {
+		local ctrl = {
 			Set = function(_, v) SetState(v, true) end,
 			Get = function() return val end,
 		}
+
+		if bindKey then
+			RegisterKeybind(row, bindKey, onBindAction or function()
+				SetState(not val, true)
+			end)
+		end
+
+		return ctrl
 	end
 
 	function api:Slider(text, minV, maxV, step, default, cb)
@@ -845,19 +874,56 @@ local function CreateTab(name)
 		}
 	end
 
-	function api:Button(text, cb)
+	function api:Button(text, cb, bindKey)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 34)
+		row.BackgroundTransparency = 1
+		row.ZIndex = 9
+		row.Parent = page
+
 		local btn = Instance.new("TextButton")
-		btn.Size = UDim2.new(1, 0, 0, 34)
+		btn.Size = bindKey and UDim2.new(1, -80, 1, 0) or UDim2.fromScale(1, 1)
 		btn.BackgroundColor3 = Color3.fromRGB(20, 26, 46)
 		btn.Text = text
 		btn.Font = Enum.Font.GothamBold
 		btn.TextSize = 12
 		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
 		btn.AutoButtonColor = false
-		btn.ZIndex = 9
-		btn.Parent = page
+		btn.ZIndex = 10
+		btn.Parent = row
 		StyleRow(btn, 8)
 		btn.MouseButton1Click:Connect(function() if cb then cb() end end)
+
+		if bindKey then
+			local bindBtn = Instance.new("TextButton")
+			bindBtn.Size = UDim2.fromOffset(72, 34)
+			bindBtn.Position = UDim2.new(1, -72, 0, 0)
+			bindBtn.BackgroundColor3 = Color3.fromRGB(24, 30, 52)
+			bindBtn.Text = "NONE"
+			bindBtn.Font = Enum.Font.GothamBold
+			bindBtn.TextSize = 10
+			bindBtn.TextColor3 = Color3.fromRGB(190, 205, 235)
+			bindBtn.AutoButtonColor = false
+			bindBtn.ZIndex = 11
+			bindBtn.Parent = row
+			StyleRow(bindBtn, 8)
+
+			local entry = {
+				StateKey = bindKey,
+				Button = bindBtn,
+				Action = cb,
+			}
+			table.insert(KeyBindings, entry)
+
+			bindBtn.MouseButton1Click:Connect(function()
+				if listeningBinding then
+					listeningBinding.Button.Text = (State[listeningBinding.StateKey] == Enum.KeyCode.Unknown) and "NONE" or State[listeningBinding.StateKey].Name
+				end
+				listeningBinding = entry
+				bindBtn.Text = "..."
+			end)
+		end
+
 		return btn
 	end
 
@@ -887,7 +953,7 @@ HitboxTab:Label("Head Hitbox")
 ToggleCtrls.HeadHitbox = HitboxTab:Toggle("Head Hitbox", false, function(v)
 	State.HeadHitboxEnabled = v
 	RefreshHitboxes()
-end)
+end, "KeyHeadHitbox")
 HitboxTab:Slider("Head Size", 2, 30, 0.5, 7, function(v)
 	State.HeadHitboxSize = v
 	RefreshHitboxes()
@@ -900,7 +966,7 @@ HitboxTab:Toggle("Head Outline", true, function(v)
 	State.HeadHitboxOutline = v
 	RefreshHitboxes()
 end)
-HitboxTab:Toggle("Head Team Check", true, function(v)
+HitboxTab:Toggle("Head Team Check", false, function(v)
 	State.HeadHitboxTeamCheck = v
 	RefreshHitboxes()
 end)
@@ -909,7 +975,7 @@ HitboxTab:Label("Body Hitbox (HRP)")
 ToggleCtrls.BodyHitbox = HitboxTab:Toggle("Body Hitbox", false, function(v)
 	State.BodyHitboxEnabled = v
 	RefreshHitboxes()
-end)
+end, "KeyBodyHitbox")
 HitboxTab:Slider("Body Size", 2, 30, 0.5, 6, function(v)
 	State.BodyHitboxSize = v
 	RefreshHitboxes()
@@ -922,7 +988,7 @@ HitboxTab:Toggle("Body Outline", true, function(v)
 	State.BodyHitboxOutline = v
 	RefreshHitboxes()
 end)
-HitboxTab:Toggle("Body Team Check", true, function(v)
+HitboxTab:Toggle("Body Team Check", false, function(v)
 	State.BodyHitboxTeamCheck = v
 	RefreshHitboxes()
 end)
@@ -944,13 +1010,13 @@ ToggleCtrls.GodMode = CombatTab:Toggle("God Mode (Old Games)", false, function(v
 			end)
 		end
 	end
-end)
+end, "KeyGodMode")
 
 CombatTab:Label("Interact")
 ToggleCtrls.InstantPrompt = CombatTab:Toggle("Instant Prompt", false, function(v)
 	State.InstantPromptEnabled = v
 	RefreshAllPrompts()
-end)
+end, "KeyInstantPrompt")
 
 local MoveTab = CreateTab("Movement")
 MoveTab:Label("Normal Speed")
@@ -960,7 +1026,7 @@ ToggleCtrls.WalkSpeed = MoveTab:Toggle("WalkSpeed", false, function(v)
 		local _, hum = GetChar()
 		if hum then hum.WalkSpeed = 16 end
 	end
-end)
+end, "KeyWalkSpeed")
 MoveTab:Slider("WalkSpeed Value", 16, 48, 1, 20, function(v)
 	State.WalkSpeedValue = v
 end)
@@ -972,22 +1038,22 @@ ToggleCtrls.JumpPower = MoveTab:Toggle("JumpPower", false, function(v)
 		local _, hum = GetChar()
 		if hum then hum.JumpPower = 50 end
 	end
-end)
+end, "KeyJumpPower")
 MoveTab:Slider("JumpPower Value", 50, 140, 5, 65, function(v)
 	State.JumpPowerValue = v
 end)
 ToggleCtrls.InfJump = MoveTab:Toggle("Infinite Jump", false, function(v)
 	State.InfJumpEnabled = v
-end)
+end, "KeyInfJump")
 ToggleCtrls.Noclip = MoveTab:Toggle("Noclip", false, function(v)
 	State.NoclipEnabled = v
-end)
+end, "KeyNoclip")
 
 MoveTab:Label("Custom Fly")
 ToggleCtrls.Fly = MoveTab:Toggle("Fly", false, function(v)
 	State.FlyEnabled = v
 	if not v then StopFly() end
-end)
+end, "KeyFly")
 MoveTab:Slider("Fly Speed", 15, 140, 5, 45, function(v)
 	State.FlySpeed = v
 end)
@@ -1066,20 +1132,7 @@ RefreshPlayers()
 TPTab:Button("Refresh Players", RefreshPlayers)
 TPTab:Button("TP Behind Selected", function()
 	if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
-end)
-
-TPTab:Label("All Keybinds")
-TPTab:Input("Toggle UI Key (RightShift)", "RightShift", function(t) State.KeyToggleUI = ParseKeyCode(t, State.KeyToggleUI) end)
-TPTab:Input("Head Hitbox Key (H)", "H", function(t) State.KeyHeadHitbox = ParseKeyCode(t, State.KeyHeadHitbox) end)
-TPTab:Input("Body Hitbox Key (B)", "B", function(t) State.KeyBodyHitbox = ParseKeyCode(t, State.KeyBodyHitbox) end)
-TPTab:Input("God Mode Key (G)", "G", function(t) State.KeyGodMode = ParseKeyCode(t, State.KeyGodMode) end)
-TPTab:Input("Instant Prompt Key (P)", "P", function(t) State.KeyInstantPrompt = ParseKeyCode(t, State.KeyInstantPrompt) end)
-TPTab:Input("WalkSpeed Key (V)", "V", function(t) State.KeyWalkSpeed = ParseKeyCode(t, State.KeyWalkSpeed) end)
-TPTab:Input("JumpPower Key (J)", "J", function(t) State.KeyJumpPower = ParseKeyCode(t, State.KeyJumpPower) end)
-TPTab:Input("Inf Jump Key (K)", "K", function(t) State.KeyInfJump = ParseKeyCode(t, State.KeyInfJump) end)
-TPTab:Input("Noclip Key (N)", "N", function(t) State.KeyNoclip = ParseKeyCode(t, State.KeyNoclip) end)
-TPTab:Input("Fly Key (X)", "X", function(t) State.KeyFly = ParseKeyCode(t, State.KeyFly) end)
-TPTab:Input("TP Behind Key (T)", "T", function(t) State.KeyTP = ParseKeyCode(t, State.KeyTP) end)
+end, "KeyTP")
 
 local VisualTab = CreateTab("RGB & BG")
 VisualTab:Label("RGB & Colors")
@@ -1110,13 +1163,6 @@ VisualTab:Slider("Overlay Transparency", 0.1, 0.85, 0.05, 0.45, function(v)
 end)
 VisualTab:Button("Clear Wallpaper", function() ApplyWallpaper("") end)
 
-local function ToggleCtrl(name, current)
-	local ctrl = ToggleCtrls[name]
-	if ctrl then
-		ctrl:Set(not current)
-	end
-end
-
 Track(UserInputService.JumpRequest:Connect(function()
 	if not State.Alive or not State.InfJumpEnabled then return end
 	local _, hum = GetChar()
@@ -1127,28 +1173,26 @@ Track(UserInputService.InputBegan:Connect(function(inp, gp)
 	if gp or UserInputService:GetFocusedTextBox() ~= nil then return end
 	if inp.UserInputType ~= Enum.UserInputType.Keyboard then return end
 	local kc = inp.KeyCode
-	if kc == State.KeyToggleUI then
-		SetHubVisible(not isOpen)
-	elseif kc == State.KeyHeadHitbox then
-		ToggleCtrl("HeadHitbox", State.HeadHitboxEnabled)
-	elseif kc == State.KeyBodyHitbox then
-		ToggleCtrl("BodyHitbox", State.BodyHitboxEnabled)
-	elseif kc == State.KeyGodMode then
-		ToggleCtrl("GodMode", State.GodModeEnabled)
-	elseif kc == State.KeyInstantPrompt then
-		ToggleCtrl("InstantPrompt", State.InstantPromptEnabled)
-	elseif kc == State.KeyWalkSpeed then
-		ToggleCtrl("WalkSpeed", State.WalkSpeedEnabled)
-	elseif kc == State.KeyJumpPower then
-		ToggleCtrl("JumpPower", State.JumpPowerEnabled)
-	elseif kc == State.KeyInfJump then
-		ToggleCtrl("InfJump", State.InfJumpEnabled)
-	elseif kc == State.KeyNoclip then
-		ToggleCtrl("Noclip", State.NoclipEnabled)
-	elseif kc == State.KeyFly then
-		ToggleCtrl("Fly", State.FlyEnabled)
-	elseif kc == State.KeyTP then
-		if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
+
+	if listeningBinding then
+		if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Escape then
+			State[listeningBinding.StateKey] = Enum.KeyCode.Unknown
+			listeningBinding.Button.Text = "NONE"
+		else
+			State[listeningBinding.StateKey] = kc
+			listeningBinding.Button.Text = kc.Name
+		end
+		listeningBinding = nil
+		return
+	end
+
+	for _, entry in ipairs(KeyBindings) do
+		local bound = State[entry.StateKey]
+		if bound and bound ~= Enum.KeyCode.Unknown and kc == bound then
+			if entry.Action then
+				entry.Action()
+			end
+		end
 	end
 end))
 
@@ -1176,7 +1220,7 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	StepFly(cam, hum, hrp)
 
 	hbTick = hbTick + dt
-	if hbTick >= 0.25 then
+	if hbTick >= 0.45 then
 		hbTick = 0
 		if State.HeadHitboxEnabled or State.BodyHitboxEnabled then
 			RefreshHitboxes()
