@@ -31,27 +31,29 @@ local State = {
 	Conns = {},
 	Guis = {},
 
-	HitboxEnabled = false,
-	HitboxSize = 8,
-	HitboxTransparency = 0.65,
-	HitboxHighlight = true,
-	HitboxTeamCheck = true,
-	HitboxTargetPart = "Head",
-	HitboxOriginal = {},
+	HeadHitboxEnabled = false,
+	HeadHitboxSize = 7,
+	HeadHitboxTransparency = 0.65,
+	HeadHitboxOutline = true,
+	HeadHitboxTeamCheck = true,
+	HeadHitboxOriginal = {},
 
-	SpeedEnabled = false,
-	SpeedValue = 32,
+	BodyHitboxEnabled = false,
+	BodyHitboxSize = 6,
+	BodyHitboxTransparency = 0.65,
+	BodyHitboxOutline = true,
+	BodyHitboxTeamCheck = true,
+	BodyHitboxOriginal = {},
+
 	WalkSpeedEnabled = false,
-	WalkSpeedValue = 24,
+	WalkSpeedValue = 20,
 	JumpPowerEnabled = false,
-	JumpPowerValue = 80,
+	JumpPowerValue = 65,
 	InfJumpEnabled = false,
 	NoclipEnabled = false,
 	InstantPromptEnabled = false,
-
 	FlyEnabled = false,
-	FlySpeed = 60,
-
+	FlySpeed = 45,
 	GodModeEnabled = false,
 	GodHealthHooked = {},
 
@@ -68,12 +70,19 @@ local State = {
 	OverlayTransparency = 0.45,
 
 	KeyToggleUI = Enum.KeyCode.RightShift,
-	KeyToggleSpeed = Enum.KeyCode.V,
+	KeyHeadHitbox = Enum.KeyCode.H,
+	KeyBodyHitbox = Enum.KeyCode.B,
+	KeyGodMode = Enum.KeyCode.G,
+	KeyInstantPrompt = Enum.KeyCode.P,
+	KeyWalkSpeed = Enum.KeyCode.V,
+	KeyJumpPower = Enum.KeyCode.J,
+	KeyInfJump = Enum.KeyCode.K,
+	KeyNoclip = Enum.KeyCode.N,
+	KeyFly = Enum.KeyCode.X,
 	KeyTP = Enum.KeyCode.T,
-	KeyToggleFly = Enum.KeyCode.X,
-	KeyToggleNoclip = Enum.KeyCode.N,
-	KeyToggleGod = Enum.KeyCode.G,
 }
+
+local ToggleCtrls = {}
 
 local function Track(conn)
 	if conn then
@@ -125,9 +134,9 @@ local function GetChar(plr)
 	return char, hum, hrp, head
 end
 
-local function RestoreHitboxPart(part)
+local function RestorePart(part, cache, selName)
 	if not part or not part.Parent then return end
-	local saved = State.HitboxOriginal[part]
+	local saved = cache[part]
 	if saved then
 		pcall(function()
 			part.Size = saved.Size
@@ -135,40 +144,40 @@ local function RestoreHitboxPart(part)
 			part.CanCollide = saved.CanCollide
 			part.Massless = saved.Massless
 		end)
-		State.HitboxOriginal[part] = nil
+		cache[part] = nil
 	end
-	local sel = part:FindFirstChild("ZenxHB")
+	local sel = part:FindFirstChild(selName)
 	if sel then
 		pcall(function() sel:Destroy() end)
 	end
 end
 
-local function ApplyHitboxToPart(part, active)
+local function ApplyPart(part, active, sizeVal, transVal, outlineVal, cache, selName)
 	if not part or not part.Parent then return end
 	if not active then
-		RestoreHitboxPart(part)
+		RestorePart(part, cache, selName)
 		return
 	end
-	if not State.HitboxOriginal[part] then
-		State.HitboxOriginal[part] = {
+	if not cache[part] then
+		cache[part] = {
 			Size = part.Size,
 			Transparency = part.Transparency,
 			CanCollide = part.CanCollide,
 			Massless = part.Massless,
 		}
 	end
-	local sz = math.clamp(State.HitboxSize, 2, 40)
+	local sz = math.clamp(sizeVal, 2, 35)
 	pcall(function()
 		part.Size = Vector3.new(sz, sz, sz)
 		part.CanCollide = false
 		part.Massless = true
-		part.Transparency = State.HitboxHighlight and State.HitboxTransparency or 1
+		part.Transparency = outlineVal and transVal or 1
 	end)
-	local sel = part:FindFirstChild("ZenxHB")
-	if State.HitboxHighlight then
+	local sel = part:FindFirstChild(selName)
+	if outlineVal then
 		if not sel then
 			sel = Instance.new("SelectionBox")
-			sel.Name = "ZenxHB"
+			sel.Name = selName
 			sel.Adornee = part
 			sel.LineThickness = 0.035
 			sel.Parent = part
@@ -184,29 +193,35 @@ local function RefreshHitboxes()
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer then
 			local char, hum, hrp, head = GetChar(plr)
-			local targetPart = (State.HitboxTargetPart == "HumanoidRootPart") and hrp or (head or hrp)
-			local altPart = (targetPart == head) and hrp or head
-			local active = State.HitboxEnabled and char ~= nil and hum ~= nil and hum.Health > 0 and not (State.HitboxTeamCheck and IsSameTeam(plr))
-			if targetPart then
-				ApplyHitboxToPart(targetPart, active)
+			local alive = char ~= nil and hum ~= nil and hum.Health > 0
+
+			local headActive = State.HeadHitboxEnabled and alive and not (State.HeadHitboxTeamCheck and IsSameTeam(plr))
+			if head then
+				ApplyPart(head, headActive, State.HeadHitboxSize, State.HeadHitboxTransparency, State.HeadHitboxOutline, State.HeadHitboxOriginal, "ZenxHeadSel")
 			end
-			if altPart and State.HitboxOriginal[altPart] then
-				RestoreHitboxPart(altPart)
+
+			local bodyActive = State.BodyHitboxEnabled and alive and not (State.BodyHitboxTeamCheck and IsSameTeam(plr))
+			if hrp then
+				ApplyPart(hrp, bodyActive, State.BodyHitboxSize, State.BodyHitboxTransparency, State.BodyHitboxOutline, State.BodyHitboxOriginal, "ZenxBodySel")
 			end
 		end
 	end
-	for part in pairs(State.HitboxOriginal) do
-		if not part or not part.Parent or not State.HitboxEnabled then
-			RestoreHitboxPart(part)
+
+	for part in pairs(State.HeadHitboxOriginal) do
+		if not part or not part.Parent or not State.HeadHitboxEnabled then
+			RestorePart(part, State.HeadHitboxOriginal, "ZenxHeadSel")
+		end
+	end
+	for part in pairs(State.BodyHitboxOriginal) do
+		if not part or not part.Parent or not State.BodyHitboxEnabled then
+			RestorePart(part, State.BodyHitboxOriginal, "ZenxBodySel")
 		end
 	end
 end
 
 local function ApplyPromptInstant(prompt)
 	if prompt and prompt:IsA("ProximityPrompt") and State.InstantPromptEnabled then
-		pcall(function()
-			prompt.HoldDuration = 0
-		end)
+		pcall(function() prompt.HoldDuration = 0 end)
 	end
 end
 
@@ -231,12 +246,8 @@ local function HookClassicGodMode(hum)
 	if not hum or State.GodHealthHooked[hum] then return end
 	State.GodHealthHooked[hum] = true
 	Track(hum.HealthChanged:Connect(function(hp)
-		if State.Alive and State.GodModeEnabled and hum.Parent then
-			if hp < hum.MaxHealth then
-				pcall(function()
-					hum.Health = hum.MaxHealth
-				end)
-			end
+		if State.Alive and State.GodModeEnabled and hum.Parent and hp < hum.MaxHealth then
+			pcall(function() hum.Health = hum.MaxHealth end)
 		end
 	end))
 end
@@ -245,20 +256,15 @@ local function StepClassicGodMode(char, hum)
 	if not State.GodModeEnabled or not char or not hum then return end
 	HookClassicGodMode(hum)
 	pcall(function()
-		if hum.MaxHealth < 1e6 then
-			hum.MaxHealth = math.huge
-		end
-		if hum.Health < hum.MaxHealth then
-			hum.Health = hum.MaxHealth
-		end
+		if hum.MaxHealth < 1e6 then hum.MaxHealth = math.huge end
+		if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
 	end)
-	local ff = char:FindFirstChildOfClass("ForceField")
-	if not ff then
+	if not char:FindFirstChildOfClass("ForceField") then
 		pcall(function()
-			local newFF = Instance.new("ForceField")
-			newFF.Name = "ZenxGodFF"
-			newFF.Visible = false
-			newFF.Parent = char
+			local ff = Instance.new("ForceField")
+			ff.Name = "ZenxGodFF"
+			ff.Visible = false
+			ff.Parent = char
 		end)
 	end
 end
@@ -269,9 +275,7 @@ local function StopFly()
 	if flyBV then pcall(function() flyBV:Destroy() end) flyBV = nil end
 	if flyBG then pcall(function() flyBG:Destroy() end) flyBG = nil end
 	local _, hum = GetChar()
-	if hum then
-		pcall(function() hum.PlatformStand = false end)
-	end
+	if hum then pcall(function() hum.PlatformStand = false end) end
 end
 
 local function StepFly(cam, hum, hrp)
@@ -302,9 +306,7 @@ local function StepFly(cam, hum, hrp)
 	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
 	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.yAxis end
 
-	if move.Magnitude > 0 then
-		move = move.Unit * State.FlySpeed
-	end
+	if move.Magnitude > 0 then move = move.Unit * State.FlySpeed end
 	flyBV.Velocity = move
 	flyBG.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + cam.CFrame.LookVector)
 	hum.PlatformStand = true
@@ -317,9 +319,7 @@ local function TeleportBehindTarget(plr)
 	if not myHum or myHum.Health <= 0 or not myHRP then return false end
 	if not tChar or not tHum or tHum.Health <= 0 or not tHRP then return false end
 	local backPos = tHRP.Position - (tHRP.CFrame.LookVector * math.max(1.5, State.TPBehindDist))
-	pcall(function()
-		myHRP.CFrame = CFrame.lookAt(backPos, tHRP.Position)
-	end)
+	pcall(function() myHRP.CFrame = CFrame.lookAt(backPos, tHRP.Position) end)
 	return true
 end
 
@@ -359,7 +359,7 @@ ToggleStroke.Parent = ToggleBtn
 
 local MainFrame = Instance.new("Frame")
 MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-MainFrame.Size = UDim2.fromOffset(660, 445)
+MainFrame.Size = UDim2.fromOffset(665, 450)
 MainFrame.Position = UDim2.fromScale(0.5, 0.5)
 MainFrame.BackgroundColor3 = Color3.fromRGB(10, 12, 24)
 MainFrame.BorderSizePixel = 0
@@ -409,8 +409,8 @@ local function UpdateScale()
 	local cam = Workspace.CurrentCamera
 	if cam then
 		local vp = cam.ViewportSize
-		local sx = math.min(1, (vp.X - 20) / 660)
-		local sy = math.min(1, (vp.Y - 20) / 445)
+		local sx = math.min(1, (vp.X - 20) / 665)
+		local sy = math.min(1, (vp.Y - 20) / 450)
 		UIScale.Scale = math.max(0.52, math.min(sx, sy))
 	end
 end
@@ -882,35 +882,54 @@ local function CreateTab(name)
 	return api, page
 end
 
-local CombatTab = CreateTab("Combat & God")
-CombatTab:Label("Custom Hitbox")
-CombatTab:Toggle("Hitbox Expander", false, function(v)
-	State.HitboxEnabled = v
+local HitboxTab = CreateTab("Hitbox")
+HitboxTab:Label("Head Hitbox")
+ToggleCtrls.HeadHitbox = HitboxTab:Toggle("Head Hitbox", false, function(v)
+	State.HeadHitboxEnabled = v
 	RefreshHitboxes()
 end)
-CombatTab:Button("Hitbox Part: Head / HRP", function()
-	State.HitboxTargetPart = (State.HitboxTargetPart == "Head") and "HumanoidRootPart" or "Head"
+HitboxTab:Slider("Head Size", 2, 30, 0.5, 7, function(v)
+	State.HeadHitboxSize = v
 	RefreshHitboxes()
 end)
-CombatTab:Slider("Hitbox Size", 2, 35, 0.5, 8, function(v)
-	State.HitboxSize = v
+HitboxTab:Slider("Head Transparency", 0, 1, 0.05, 0.65, function(v)
+	State.HeadHitboxTransparency = v
 	RefreshHitboxes()
 end)
-CombatTab:Slider("Hitbox Transparency", 0, 1, 0.05, 0.65, function(v)
-	State.HitboxTransparency = v
+HitboxTab:Toggle("Head Outline", true, function(v)
+	State.HeadHitboxOutline = v
 	RefreshHitboxes()
 end)
-CombatTab:Toggle("Hitbox Outline", true, function(v)
-	State.HitboxHighlight = v
-	RefreshHitboxes()
-end)
-CombatTab:Toggle("Hitbox Team Check", true, function(v)
-	State.HitboxTeamCheck = v
+HitboxTab:Toggle("Head Team Check", true, function(v)
+	State.HeadHitboxTeamCheck = v
 	RefreshHitboxes()
 end)
 
+HitboxTab:Label("Body Hitbox (HRP)")
+ToggleCtrls.BodyHitbox = HitboxTab:Toggle("Body Hitbox", false, function(v)
+	State.BodyHitboxEnabled = v
+	RefreshHitboxes()
+end)
+HitboxTab:Slider("Body Size", 2, 30, 0.5, 6, function(v)
+	State.BodyHitboxSize = v
+	RefreshHitboxes()
+end)
+HitboxTab:Slider("Body Transparency", 0, 1, 0.05, 0.65, function(v)
+	State.BodyHitboxTransparency = v
+	RefreshHitboxes()
+end)
+HitboxTab:Toggle("Body Outline", true, function(v)
+	State.BodyHitboxOutline = v
+	RefreshHitboxes()
+end)
+HitboxTab:Toggle("Body Team Check", true, function(v)
+	State.BodyHitboxTeamCheck = v
+	RefreshHitboxes()
+end)
+
+local CombatTab = CreateTab("God & Prompt")
 CombatTab:Label("Legacy God Mode")
-local godToggleCtrl = CombatTab:Toggle("God Mode (Old Games)", false, function(v)
+ToggleCtrls.GodMode = CombatTab:Toggle("God Mode (Old Games)", false, function(v)
 	State.GodModeEnabled = v
 	if not v then
 		local char, hum = GetChar()
@@ -928,54 +947,48 @@ local godToggleCtrl = CombatTab:Toggle("God Mode (Old Games)", false, function(v
 end)
 
 CombatTab:Label("Interact")
-CombatTab:Toggle("Instant Prompt", false, function(v)
+ToggleCtrls.InstantPrompt = CombatTab:Toggle("Instant Prompt", false, function(v)
 	State.InstantPromptEnabled = v
 	RefreshAllPrompts()
 end)
 
 local MoveTab = CreateTab("Movement")
-MoveTab:Label("Speed & WalkSpeed")
-local speedToggleCtrl = MoveTab:Toggle("CFrame Speed", false, function(v)
-	State.SpeedEnabled = v
-end)
-MoveTab:Slider("CFrame Speed Value", 8, 120, 1, 32, function(v)
-	State.SpeedValue = v
-end)
-MoveTab:Toggle("WalkSpeed", false, function(v)
+MoveTab:Label("Normal Speed")
+ToggleCtrls.WalkSpeed = MoveTab:Toggle("WalkSpeed", false, function(v)
 	State.WalkSpeedEnabled = v
 	if not v then
 		local _, hum = GetChar()
 		if hum then hum.WalkSpeed = 16 end
 	end
 end)
-MoveTab:Slider("WalkSpeed Value", 16, 150, 1, 24, function(v)
+MoveTab:Slider("WalkSpeed Value", 16, 48, 1, 20, function(v)
 	State.WalkSpeedValue = v
 end)
 
 MoveTab:Label("Jump & Noclip")
-MoveTab:Toggle("JumpPower", false, function(v)
+ToggleCtrls.JumpPower = MoveTab:Toggle("JumpPower", false, function(v)
 	State.JumpPowerEnabled = v
 	if not v then
 		local _, hum = GetChar()
 		if hum then hum.JumpPower = 50 end
 	end
 end)
-MoveTab:Slider("JumpPower Value", 50, 250, 5, 80, function(v)
+MoveTab:Slider("JumpPower Value", 50, 140, 5, 65, function(v)
 	State.JumpPowerValue = v
 end)
-MoveTab:Toggle("Infinite Jump", false, function(v)
+ToggleCtrls.InfJump = MoveTab:Toggle("Infinite Jump", false, function(v)
 	State.InfJumpEnabled = v
 end)
-local noclipToggleCtrl = MoveTab:Toggle("Noclip", false, function(v)
+ToggleCtrls.Noclip = MoveTab:Toggle("Noclip", false, function(v)
 	State.NoclipEnabled = v
 end)
 
 MoveTab:Label("Custom Fly")
-local flyToggleCtrl = MoveTab:Toggle("Fly", false, function(v)
+ToggleCtrls.Fly = MoveTab:Toggle("Fly", false, function(v)
 	State.FlyEnabled = v
 	if not v then StopFly() end
 end)
-MoveTab:Slider("Fly Speed", 15, 220, 5, 60, function(v)
+MoveTab:Slider("Fly Speed", 15, 140, 5, 45, function(v)
 	State.FlySpeed = v
 end)
 
@@ -998,7 +1011,7 @@ StyleRow(SelectedLabel, 8)
 table.insert(ThemeCallbacks, function(col) SelectedLabel.TextColor3 = col end)
 
 local PlayerListFrame = Instance.new("Frame")
-PlayerListFrame.Size = UDim2.new(1, 0, 0, 120)
+PlayerListFrame.Size = UDim2.new(1, 0, 0, 110)
 PlayerListFrame.BackgroundColor3 = Color3.fromRGB(12, 16, 30)
 PlayerListFrame.BorderSizePixel = 0
 PlayerListFrame.ZIndex = 9
@@ -1055,17 +1068,22 @@ TPTab:Button("TP Behind Selected", function()
 	if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
 end)
 
-TPTab:Label("Keybinds")
+TPTab:Label("All Keybinds")
 TPTab:Input("Toggle UI Key (RightShift)", "RightShift", function(t) State.KeyToggleUI = ParseKeyCode(t, State.KeyToggleUI) end)
-TPTab:Input("Speed Toggle Key (V)", "V", function(t) State.KeyToggleSpeed = ParseKeyCode(t, State.KeyToggleSpeed) end)
+TPTab:Input("Head Hitbox Key (H)", "H", function(t) State.KeyHeadHitbox = ParseKeyCode(t, State.KeyHeadHitbox) end)
+TPTab:Input("Body Hitbox Key (B)", "B", function(t) State.KeyBodyHitbox = ParseKeyCode(t, State.KeyBodyHitbox) end)
+TPTab:Input("God Mode Key (G)", "G", function(t) State.KeyGodMode = ParseKeyCode(t, State.KeyGodMode) end)
+TPTab:Input("Instant Prompt Key (P)", "P", function(t) State.KeyInstantPrompt = ParseKeyCode(t, State.KeyInstantPrompt) end)
+TPTab:Input("WalkSpeed Key (V)", "V", function(t) State.KeyWalkSpeed = ParseKeyCode(t, State.KeyWalkSpeed) end)
+TPTab:Input("JumpPower Key (J)", "J", function(t) State.KeyJumpPower = ParseKeyCode(t, State.KeyJumpPower) end)
+TPTab:Input("Inf Jump Key (K)", "K", function(t) State.KeyInfJump = ParseKeyCode(t, State.KeyInfJump) end)
+TPTab:Input("Noclip Key (N)", "N", function(t) State.KeyNoclip = ParseKeyCode(t, State.KeyNoclip) end)
+TPTab:Input("Fly Key (X)", "X", function(t) State.KeyFly = ParseKeyCode(t, State.KeyFly) end)
 TPTab:Input("TP Behind Key (T)", "T", function(t) State.KeyTP = ParseKeyCode(t, State.KeyTP) end)
-TPTab:Input("Fly Toggle Key (X)", "X", function(t) State.KeyToggleFly = ParseKeyCode(t, State.KeyToggleFly) end)
-TPTab:Input("Noclip Toggle Key (N)", "N", function(t) State.KeyToggleNoclip = ParseKeyCode(t, State.KeyToggleNoclip) end)
-TPTab:Input("God Mode Key (G)", "G", function(t) State.KeyToggleGod = ParseKeyCode(t, State.KeyToggleGod) end)
 
 local VisualTab = CreateTab("RGB & BG")
 VisualTab:Label("RGB & Colors")
-VisualTab:Toggle("Rainbow RGB", true, function(v)
+ToggleCtrls.RGBMode = VisualTab:Toggle("Rainbow RGB", true, function(v)
 	State.RGBMode = v
 	if not v then ApplyTheme(CYBER_CYAN, CYBER_PURPLE) end
 end)
@@ -1092,12 +1110,17 @@ VisualTab:Slider("Overlay Transparency", 0.1, 0.85, 0.05, 0.45, function(v)
 end)
 VisualTab:Button("Clear Wallpaper", function() ApplyWallpaper("") end)
 
+local function ToggleCtrl(name, current)
+	local ctrl = ToggleCtrls[name]
+	if ctrl then
+		ctrl:Set(not current)
+	end
+end
+
 Track(UserInputService.JumpRequest:Connect(function()
 	if not State.Alive or not State.InfJumpEnabled then return end
 	local _, hum = GetChar()
-	if hum then
-		pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-	end
+	if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end) end
 end))
 
 Track(UserInputService.InputBegan:Connect(function(inp, gp)
@@ -1106,16 +1129,26 @@ Track(UserInputService.InputBegan:Connect(function(inp, gp)
 	local kc = inp.KeyCode
 	if kc == State.KeyToggleUI then
 		SetHubVisible(not isOpen)
-	elseif kc == State.KeyToggleSpeed then
-		speedToggleCtrl:Set(not State.SpeedEnabled)
+	elseif kc == State.KeyHeadHitbox then
+		ToggleCtrl("HeadHitbox", State.HeadHitboxEnabled)
+	elseif kc == State.KeyBodyHitbox then
+		ToggleCtrl("BodyHitbox", State.BodyHitboxEnabled)
+	elseif kc == State.KeyGodMode then
+		ToggleCtrl("GodMode", State.GodModeEnabled)
+	elseif kc == State.KeyInstantPrompt then
+		ToggleCtrl("InstantPrompt", State.InstantPromptEnabled)
+	elseif kc == State.KeyWalkSpeed then
+		ToggleCtrl("WalkSpeed", State.WalkSpeedEnabled)
+	elseif kc == State.KeyJumpPower then
+		ToggleCtrl("JumpPower", State.JumpPowerEnabled)
+	elseif kc == State.KeyInfJump then
+		ToggleCtrl("InfJump", State.InfJumpEnabled)
+	elseif kc == State.KeyNoclip then
+		ToggleCtrl("Noclip", State.NoclipEnabled)
+	elseif kc == State.KeyFly then
+		ToggleCtrl("Fly", State.FlyEnabled)
 	elseif kc == State.KeyTP then
 		if State.SelectedTPPlayer then TeleportBehindTarget(State.SelectedTPPlayer) end
-	elseif kc == State.KeyToggleFly then
-		flyToggleCtrl:Set(not State.FlyEnabled)
-	elseif kc == State.KeyToggleNoclip then
-		noclipToggleCtrl:Set(not State.NoclipEnabled)
-	elseif kc == State.KeyToggleGod then
-		godToggleCtrl:Set(not State.GodModeEnabled)
 	end
 end))
 
@@ -1142,14 +1175,12 @@ Track(RunService.RenderStepped:Connect(function(dt)
 	local char, hum, hrp = GetChar()
 	StepFly(cam, hum, hrp)
 
-	if State.SpeedEnabled and not State.FlyEnabled and hum and hrp and hum.MoveDirection.Magnitude > 0.05 then
-		hrp.CFrame = hrp.CFrame + (hum.MoveDirection.Unit * (State.SpeedValue * dt))
-	end
-
 	hbTick = hbTick + dt
 	if hbTick >= 0.25 then
 		hbTick = 0
-		if State.HitboxEnabled then RefreshHitboxes() end
+		if State.HeadHitboxEnabled or State.BodyHitboxEnabled then
+			RefreshHitboxes()
+		end
 	end
 end))
 
@@ -1158,18 +1189,14 @@ Track(RunService.Heartbeat:Connect(function()
 	local char, hum = GetChar()
 	if not char or not hum then return end
 
-	if State.WalkSpeedEnabled then
-		hum.WalkSpeed = State.WalkSpeedValue
-	end
+	if State.WalkSpeedEnabled then hum.WalkSpeed = State.WalkSpeedValue end
 	if State.JumpPowerEnabled then
 		hum.UseJumpPower = true
 		hum.JumpPower = State.JumpPowerValue
 	end
 	if State.NoclipEnabled then
 		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.CanCollide = false
-			end
+			if part:IsA("BasePart") then part.CanCollide = false end
 		end
 	end
 	StepClassicGodMode(char, hum)
@@ -1185,7 +1212,8 @@ _G.ZenxhubShutdown = function()
 	end
 	State.Conns = {}
 
-	State.HitboxEnabled = false
+	State.HeadHitboxEnabled = false
+	State.BodyHitboxEnabled = false
 	RefreshHitboxes()
 
 	local char, hum = GetChar()
